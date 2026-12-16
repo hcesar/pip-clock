@@ -1,5 +1,5 @@
-const CACHE = 'relogio-pip-v1';
-const ARQUIVOS = ['./', './index.html', './manifest.webmanifest',
+const CACHE = 'relogio-pip-v3';
+const ARQUIVOS = ['./', './index.html', './manifest.webmanifest', './worker.js',
                   './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

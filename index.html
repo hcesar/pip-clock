@@ -33,6 +33,7 @@
   <video id="video" muted autoplay playsinline></video>
   <div class="row">
     <button id="pipBtn" type="button">Abrir Picture-in-Picture</button>
+    <button id="musicBtn" class="secondary" type="button">🎵 Música: desligada</button>
     <button id="installBtn" class="secondary" type="button" hidden>Instalar app</button>
   </div>
   <p id="status"></p>
@@ -52,38 +53,139 @@ function desenharRelogio() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
   });
   const { width: w, height: h } = canvas;
-
   const grad = ctx.createLinearGradient(0, 0, w, h);
   grad.addColorStop(0, '#111827');
   grad.addColorStop(1, '#1e3a5f');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
-
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-
   ctx.fillStyle = '#f59e0b';
   ctx.font = '700 230px system-ui, sans-serif';
   ctx.fillText(hora, w / 2, h / 2 - 40);
-
   ctx.fillStyle = '#d1d5db';
   ctx.font = '400 54px system-ui, sans-serif';
   ctx.fillText(data, w / 2, h / 2 + 150);
-
-  // Barra de segundos
   const frac = (agora.getSeconds() + agora.getMilliseconds() / 1000) / 60;
   ctx.fillStyle = 'rgba(255,255,255,.15)';
   ctx.fillRect(140, h - 90, w - 280, 14);
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(140, h - 90, (w - 280) * frac, 14);
-
-  requestAnimationFrame(desenharRelogio);
 }
-desenharRelogio();
 
-// O "vídeo" é o stream gerado pelo canvas
-video.srcObject = canvas.captureStream(30);
-video.play().catch(() => {});
+// O vídeo é gerado num Web Worker (OffscreenCanvas + MediaStreamTrackGenerator):
+// assim ele continua atualizando mesmo com a página oculta atrás do PiP, onde o
+// requestAnimationFrame para e os timers da página são estrangulados pelo Chrome.
+let modoWorker = false;
+try {
+  const worker = new Worker('worker.js');
+  const timeout = setTimeout(() => { if (!modoWorker) fallback(); }, 2500);
+  worker.onmessage = (e) => {
+    if (e.data.type === 'track') {
+      modoWorker = true;
+      clearTimeout(timeout);
+      videoTrack = e.data.track;
+      montarStream();
+      video.play().catch(() => {});
+      status.textContent = 'Vídeo gerado pelo worker — continua atualizando no PiP.';
+    }
+  };
+  worker.onerror = () => { if (!modoWorker) fallback(); };
+} catch (err) {
+  fallback();
+}
+
+function fallback() {
+  // Sem worker: desenha na página com setInterval (não requestAnimationFrame,
+  // que para com a página oculta) e captura o canvas.
+  desenharRelogio();
+  setInterval(desenharRelogio, 200);
+  videoTrack = canvas.captureStream(30).getVideoTracks()[0];
+  montarStream();
+  video.play().catch(() => {});
+  status.textContent = 'Modo compatibilidade: pode congelar com a página oculta.';
+}
+
+
+// ---- Musiquinha gerada com WebAudio, como trilha de áudio do vídeo ----
+// Serve de teste: se o relógio congelar mas a música continuar, parou só o vídeo;
+// se os dois pararem, a página foi congelada/suspensa pelo sistema.
+let videoTrack = null;
+let audioCtx = null;
+let audioTrack = null;
+let musicaLigada = false;
+let agendador = null;
+const musicBtn = document.getElementById('musicBtn');
+
+function montarStream() {
+  if (!videoTrack) return;
+  const tracks = [videoTrack];
+  if (audioTrack) tracks.push(audioTrack);
+  video.srcObject = new MediaStream(tracks);
+  video.play().catch(() => {});
+}
+
+const NOTAS = [261.63, 329.63, 392.00, 523.25, 392.00, 329.63,
+               293.66, 349.23, 440.00, 587.33, 440.00, 349.23,
+               261.63, 329.63, 392.00, 523.25, 659.25, 523.25,
+               493.88, 392.00, 329.63, 293.66, 261.63, 0];
+let passo = 0;
+let proximaNota = 0;
+
+function tocarNota(freq, quando) {
+  if (!freq) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0, quando);
+  gain.gain.linearRampToValueAtTime(0.18, quando + 0.03);
+  gain.gain.exponentialRampToValueAtTime(0.001, quando + 0.42);
+  osc.connect(gain);
+  gain.connect(destinoStream);
+  osc.start(quando);
+  osc.stop(quando + 0.45);
+}
+
+let destinoStream = null;
+
+async function ligarMusica() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    destinoStream = audioCtx.createMediaStreamDestination();
+    audioTrack = destinoStream.stream.getAudioTracks()[0];
+    montarStream();
+  }
+  await audioCtx.resume();
+  video.muted = false;
+  passo = 0;
+  proximaNota = audioCtx.currentTime + 0.1;
+  agendador = setInterval(() => {
+    while (proximaNota < audioCtx.currentTime + 0.3) {
+      tocarNota(NOTAS[passo % NOTAS.length], proximaNota);
+      passo++;
+      proximaNota += 0.45;
+    }
+  }, 100);
+  musicaLigada = true;
+  musicBtn.textContent = '🎵 Música: ligada';
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: 'Relógio PiP', artist: 'Musiquinha de teste'
+    });
+  }
+}
+
+function desligarMusica() {
+  clearInterval(agendador);
+  agendador = null;
+  musicaLigada = false;
+  musicBtn.textContent = '🎵 Música: desligada';
+}
+
+musicBtn.addEventListener('click', () => {
+  if (musicaLigada) desligarMusica(); else ligarMusica();
+});
 
 function atualizarBotao() {
   const emPip = document.pictureInPictureElement === video;
@@ -100,6 +202,7 @@ pipBtn.addEventListener('click', async () => {
     if (document.pictureInPictureElement === video) {
       await document.exitPictureInPicture();
     } else {
+      if (!musicaLigada) await ligarMusica();
       await video.requestPictureInPicture();
     }
   } catch (err) {
