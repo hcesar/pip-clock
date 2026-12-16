@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>Relógio PiP</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; display:grid; place-items:center; gap:16px;
+         padding:20px; background:#0b1020; color:#f9fafb;
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { width:min(720px,100%); display:grid; gap:16px; }
+  h1 { margin:0; font-size:1.25rem; font-weight:600; }
+  video, canvas { width:100%; aspect-ratio:16/9; border-radius:16px; background:#111827;
+                  box-shadow:0 12px 40px rgba(0,0,0,.45); }
+  canvas { display:none; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  button { flex:1 1 200px; padding:14px 18px; border:0; border-radius:12px;
+           background:#f59e0b; color:#111827; font-size:1rem; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.secondary { background:#1f2937; color:#f9fafb; }
+  #status { margin:0; color:#9ca3af; font-size:.9rem; min-height:1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Relógio em Picture-in-Picture</h1>
+  <canvas id="canvas" width="1280" height="720"></canvas>
+  <video id="video" muted autoplay playsinline></video>
+  <div class="row">
+    <button id="pipBtn" type="button">Abrir Picture-in-Picture</button>
+    <button id="installBtn" class="secondary" type="button" hidden>Instalar app</button>
+  </div>
+  <p id="status"></p>
+</main>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const video = document.getElementById('video');
+const pipBtn = document.getElementById('pipBtn');
+const installBtn = document.getElementById('installBtn');
+const status = document.getElementById('status');
+
+function desenharRelogio() {
+  const agora = new Date();
+  const hora = agora.toLocaleTimeString('pt-BR', { hour12: false });
+  const data = agora.toLocaleDateString('pt-BR', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+  });
+  const { width: w, height: h } = canvas;
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#111827');
+  grad.addColorStop(1, '#1e3a5f');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = '700 230px system-ui, sans-serif';
+  ctx.fillText(hora, w / 2, h / 2 - 40);
+
+  ctx.fillStyle = '#d1d5db';
+  ctx.font = '400 54px system-ui, sans-serif';
+  ctx.fillText(data, w / 2, h / 2 + 150);
+
+  // Barra de segundos
+  const frac = (agora.getSeconds() + agora.getMilliseconds() / 1000) / 60;
+  ctx.fillStyle = 'rgba(255,255,255,.15)';
+  ctx.fillRect(140, h - 90, w - 280, 14);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(140, h - 90, (w - 280) * frac, 14);
+
+  requestAnimationFrame(desenharRelogio);
+}
+desenharRelogio();
+
+// O "vídeo" é o stream gerado pelo canvas
+video.srcObject = canvas.captureStream(30);
+video.play().catch(() => {});
+
+function atualizarBotao() {
+  const emPip = document.pictureInPictureElement === video;
+  pipBtn.textContent = emPip ? 'Fechar Picture-in-Picture' : 'Abrir Picture-in-Picture';
+}
+
+if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) {
+  pipBtn.disabled = true;
+  status.textContent = 'Picture-in-Picture não é suportado neste navegador.';
+}
+
+pipBtn.addEventListener('click', async () => {
+  try {
+    if (document.pictureInPictureElement === video) {
+      await document.exitPictureInPicture();
+    } else {
+      await video.requestPictureInPicture();
+    }
+  } catch (err) {
+    status.textContent = 'Não consegui abrir o PiP: ' + err.message;
+  }
+});
+video.addEventListener('enterpictureinpicture', atualizarBotao);
+video.addEventListener('leavepictureinpicture', atualizarBotao);
+
+// Instalação do PWA
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  installBtn.hidden = false;
+});
+installBtn.addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  installBtn.hidden = true;
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch((err) => {
+    status.textContent = 'Service worker falhou: ' + err.message;
+  });
+}
+</script>
+</body>
+</html>
